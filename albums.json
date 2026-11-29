@@ -1,0 +1,14 @@
+[
+  {
+    "name":  "album",
+    "title": "写真",
+    "src":   "~/Pictures/会社で見る写真",
+    "repo":  "/Users/chies/photo-vault"
+  },
+  {
+    "name":  "album2",
+    "title": "写真2",
+    "src":   "~/Pictures/会社で見る写真2",
+    "repo":  "/Users/chies/photo-vault2"
+  }
+]

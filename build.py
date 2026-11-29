@@ -18,14 +18,39 @@ docs/ に入るのは暗号化されたファイルだけ。ファイル名も�
 import ctypes, hashlib, hmac, json, os, re, secrets, shutil, subprocess, sys, tempfile, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.environ.get("PV_SRC") or os.path.expanduser("~/Pictures/会社で見る写真")
-DOCS = os.path.join(HERE, "docs")
+TEMPLATE = os.path.join(HERE, "template", "index.html")
+
+
+def load_albums():
+    with open(os.path.join(HERE, "albums.json"), encoding="utf-8") as f:
+        albums = json.load(f)
+    for a in albums:
+        a["src"] = os.path.expanduser(a["src"])
+        a["docs"] = os.path.join(a["repo"], "docs")
+    return albums
+
+
+def pick_album(name=None):
+    albums = load_albums()
+    if name is None:
+        name = sys.argv[1] if len(sys.argv) > 1 else albums[0]["name"]
+    for a in albums:
+        if a["name"] == name:
+            return a
+    sys.exit("そんなアルバムはありません: %s（あるのは %s）"
+             % (name, "、".join(x["name"] for x in albums)))
+
+
+ALBUM = pick_album()
+SRC = os.environ.get("PV_SRC") or ALBUM["src"]
+DOCS = os.environ.get("PV_DOCS") or ALBUM["docs"]
 DATA = os.path.join(DOCS, "d")
-PWFILE = os.environ.get("PV_PW") or os.path.join(HERE, ".password")
+PWFILE = os.environ.get("PV_PW") or os.path.join(ALBUM["repo"], ".password")
 
 ITERS = 300000
-THUMB_PX, THUMB_Q = 480, 62
-FULL_PX, FULL_Q = 1800, 74
+THUMB_PX, THUMB_Q = 480, 62      # 一覧のタイル
+FULL_PX, FULL_Q = 1800, 74       # 画面で見るとき（軽さ優先）
+WALL_PX, WALL_Q = 4096, 88       # 保存するとき（壁紙用・ほぼ元のまま）
 EXTS = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff", ".gif", ".bmp")
 VERIFY_MSG = b"photo-vault-verify"
 
@@ -61,11 +86,22 @@ def aes_ctr(key: bytes, iv: bytes, data: bytes) -> bytes:
 
 
 def seal(blob: bytes, enc_key: bytes, mac_key: bytes) -> bytes:
-    """[16バイトIV][32バイトHMAC][本体] の形にまとめる"""
-    iv = secrets.token_bytes(16)
+    """[16バイトIV][32バイトHMAC][本体] の形にまとめる。
+
+    IV は中身から決める（＝同じ写真・同じパスワードなら毎回1バイト違わず同じ結果）。
+    ランダムにすると、写真を1枚足すたびに全ファイルが別物になり、
+    Git の履歴に毎回全部が積み上がってリポジトリが際限なく太ってしまう。
+    中身ごとに IV は変わるので、使い回しの危険はない。
+    """
+    iv = hmac.new(mac_key, b"iv\x00" + blob, hashlib.sha256).digest()[:16]
     ct = aes_ctr(enc_key, iv, blob)
     tag = hmac.new(mac_key, iv + ct, hashlib.sha256).digest()
     return iv + tag + ct
+
+
+def binname(blob: bytes, mac_key: bytes) -> str:
+    """置き場所のファイル名も中身から決める（同じ理由）"""
+    return hmac.new(mac_key, b"name\x00" + blob, hashlib.sha256).hexdigest()[:16] + ".bin"
 
 
 # ---------- 画像処理 ----------
@@ -91,8 +127,9 @@ def make_jpeg(src, dst, max_px, quality):
 
 # ---------- 本体 ----------
 def main():
+    print("=== %s（%s）===" % (ALBUM["title"], ALBUM["name"]))
     if not os.path.isfile(PWFILE):
-        sys.exit("パスワードが設定されていません。先に set-password.command を実行してください。")
+        sys.exit("パスワードが設定されていません。先に「パスワードを決める.command」を実行してください。")
     with open(PWFILE, "rb") as f:
         pw = f.read().rstrip(b"\r\n")
     if len(pw) < 4:
@@ -106,8 +143,23 @@ def main():
     if not files:
         sys.exit("写真が1枚もありません。%s に写真を入れてください。" % SRC)
 
-    # 鍵を作る（塩は毎回作り直す＝パスワードを変えてもそのまま通る）
-    salt = secrets.token_bytes(16)
+    # 鍵を作る。前回と同じパスワードなら前回の塩を引き継ぐ
+    # （引き継がないと全ファイルが別物になり、Git の履歴が毎回まるごと増える）
+    salt = None
+    old = os.path.join(DOCS, "meta.json")
+    if os.path.isfile(old):
+        try:
+            m = json.load(open(old))
+            cand = bytes.fromhex(m["salt"])
+            d = hashlib.pbkdf2_hmac("sha256", pw, cand, m["iters"], dklen=64)
+            if hmac.new(d[32:], VERIFY_MSG, hashlib.sha256).hexdigest() == m["verify"]:
+                salt = cand                      # パスワードは変わっていない
+            else:
+                print("パスワードが変わったので、全部を暗号化し直します。")
+        except Exception:
+            pass
+    if salt is None:
+        salt = secrets.token_bytes(16)
     dk = hashlib.pbkdf2_hmac("sha256", pw, salt, ITERS, dklen=64)
     enc_key, mac_key = dk[:32], dk[32:]
     verifier = hmac.new(mac_key, VERIFY_MSG, hashlib.sha256).hexdigest()
@@ -116,6 +168,15 @@ def main():
     if os.path.isdir(DATA):
         shutil.rmtree(DATA)
     os.makedirs(DATA)
+
+    # 見るページをテンプレートから置き直す。
+    # アルバムごとにコピーを持つと、直すたびに全部を直すことになってズレるため、
+    # 元は template/index.html の1つだけにしてある。
+    with open(TEMPLATE, encoding="utf-8") as f:
+        page = f.read().replace("__TITLE__", ALBUM["title"])
+    with open(os.path.join(DOCS, "index.html"), "w", encoding="utf-8") as f:
+        f.write(page)
+    open(os.path.join(DOCS, ".nojekyll"), "a").close()
 
     items = []
     tmp = tempfile.mkdtemp(prefix="pv-")
@@ -127,26 +188,34 @@ def main():
             try:
                 tj = os.path.join(tmp, "t.jpg")
                 fj = os.path.join(tmp, "f.jpg")
+                oj = os.path.join(tmp, "o.jpg")
                 make_jpeg(path, tj, THUMB_PX, THUMB_Q)
                 fw, fh = make_jpeg(path, fj, FULL_PX, FULL_Q)
+                ow, oh = make_jpeg(path, oj, WALL_PX, WALL_Q)
             except Exception as e:
                 print("    → 読めなかったので飛ばします (%s)" % e)
                 continue
 
+            # 元が小さくて保存用と表示用が同じ大きさなら、2つ持つ意味がない
+            same = (ow, oh) == (fw, fh)
+            pairs = [("t", tj), ("f", fj)] if same else [("t", tj), ("f", fj), ("o", oj)]
+
             entry = {}
-            for key, jp in (("t", tj), ("f", fj)):
+            for key, jp in pairs:
                 with open(jp, "rb") as f:
                     blob = f.read()
-                binname = secrets.token_hex(8) + ".bin"
+                nm = binname(blob, mac_key)
                 sealed = seal(blob, enc_key, mac_key)
-                with open(os.path.join(DATA, binname), "wb") as g:
+                with open(os.path.join(DATA, nm), "wb") as g:
                     g.write(sealed)
-                entry[key] = binname
+                entry[key] = nm
                 total += len(sealed)
+            if same:
+                entry["o"] = entry["f"]
             mt = datetime.datetime.fromtimestamp(os.path.getmtime(path))
             entry["n"] = name
             entry["d"] = mt.strftime("%Y/%m/%d")
-            entry["w"], entry["h"] = fw, fh
+            entry["w"], entry["h"] = ow, oh      # 保存したときの大きさを画面に出す
             items.append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
