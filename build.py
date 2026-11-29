@@ -164,6 +164,16 @@ def main():
     enc_key, mac_key = dk[:32], dk[32:]
     verifier = hmac.new(mac_key, VERIFY_MSG, hashlib.sha256).hexdigest()
 
+    # 前回の状態を覚えておく（中身が同じなら「更新日時」も据え置きにして、
+    # 変わっていないのに更新したことにならないようにする）
+    old_meta, old_manifest, old_files = None, None, None
+    try:
+        old_meta = json.load(open(os.path.join(DOCS, "meta.json")))
+        old_manifest = open(os.path.join(DOCS, "manifest.bin"), "rb").read()
+        old_files = set(os.listdir(DATA))
+    except Exception:
+        pass
+
     # 出力先をきれいにする
     if os.path.isdir(DATA):
         shutil.rmtree(DATA)
@@ -225,16 +235,26 @@ def main():
 
     # 一覧（名前・日付も含む）も暗号化して置く
     manifest = json.dumps({"items": items}, ensure_ascii=False).encode("utf-8")
+    sealed_manifest = seal(manifest, enc_key, mac_key)
     with open(os.path.join(DOCS, "manifest.bin"), "wb") as f:
-        f.write(seal(manifest, enc_key, mac_key))
+        f.write(sealed_manifest)
+
+    unchanged = (old_manifest == sealed_manifest
+                 and old_files == set(os.listdir(DATA))
+                 and old_meta is not None
+                 and old_meta.get("salt") == salt.hex())
+    built = (old_meta["built"] if unchanged
+             else datetime.datetime.now().strftime("%Y/%m/%d %H:%M"))
 
     meta = {"v": 1, "salt": salt.hex(), "iters": ITERS, "verify": verifier,
-            "built": datetime.datetime.now().strftime("%Y/%m/%d %H:%M"),
-            "count": len(items)}
+            "built": built, "count": len(items)}
     with open(os.path.join(DOCS, "meta.json"), "w") as f:
         json.dump(meta, f, indent=1)
 
-    print("\n完成: %d枚 / 合計 %.1f MB" % (len(items), total / 1048576.0))
+    if unchanged:
+        print("\n前回から変わっていません（%d枚）" % len(items))
+    else:
+        print("\n完成: %d枚 / 合計 %.1f MB" % (len(items), total / 1048576.0))
     print("次は『アップロードして』と伝えてください。")
 
 

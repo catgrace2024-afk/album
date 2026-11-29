@@ -29,6 +29,10 @@ for a in json.load(open('albums.json')):
     continue
   fi
   python3 build.py "$A" || { echo " 「$TITLE」のビルドで止まりました"; FAIL=1; continue; }
+  if ( cd "$REPO" && git add -A docs && git diff --cached --quiet -- docs ); then
+    echo " 「$TITLE」… 前回から変わっていないので、そのままです"
+    continue
+  fi
   echo " アップロードしています…"
   ( cd "$REPO" && git add -A docs && \
     git -c user.name="CHIE S" -c user.email="chies@CHIEnoMacBook-Air.local" \
