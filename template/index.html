@@ -29,6 +29,12 @@
   button{appearance:none;border:0;border-radius:10px;background:var(--accent);color:#fff;
     font-size:15px;font-weight:600;padding:14px 18px;cursor:pointer}
   button:disabled{opacity:.5;cursor:default}
+  .peek{margin-top:12px;display:flex;align-items:center;justify-content:center;gap:7px;
+    font-size:13px;color:var(--dim);cursor:pointer;user-select:none}
+  .peek input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
+  #shown{margin-top:10px;min-height:22px;font-size:15px;font-weight:600;letter-spacing:.04em;
+    word-break:break-all;color:var(--fg)}
+  #shown .warn{display:block;margin-top:6px;font-size:12px;font-weight:400;color:#ffb454}
   #msg{min-height:20px;margin-top:14px;font-size:13px;color:var(--err)}
   #msg.work{color:var(--dim)}
 
@@ -80,6 +86,8 @@
       <input type="password" id="pw" placeholder="パスワード" autocomplete="current-password" enterkeyhint="go">
       <button type="submit" id="go">ひらく</button>
     </form>
+    <label class="peek"><input type="checkbox" id="peek">入力した文字を見る</label>
+    <div id="shown"></div>
     <div id="msg"></div>
   </div>
 </div>
@@ -87,7 +95,7 @@
 <div id="app" class="hide">
   <header><b>__TITLE__</b><span id="info"></span></header>
   <div id="grid"></div>
-  <footer>v1.1.0</footer>
+  <footer>v1.2.0</footer>
 </div>
 
 <div id="view">
@@ -261,6 +269,30 @@ $("#view").addEventListener("touchend", function(e){
   sx = sy = null;
 }, {passive:true});
 
+/* ---------- 入力した文字を見る ---------- */
+// 自動入力で思わぬものが入っていたり、日本語入力のまま全角になっていたりすると、
+// ●の表示では気づけない。目で確かめられるようにしておく。
+function redrawShown(){
+  var box = $("#shown"), v = $("#pw").value;
+  if(!$("#peek").checked || !v){ box.textContent = ""; return; }
+  box.textContent = v;
+  var zen = /[\uFF01-\uFF5E\u3000]/.test(v);       // 全角の英数字や空白
+  var jp  = /[\u3040-\u30FF\u4E00-\u9FFF]/.test(v); // ひらがな・カタカナ・漢字
+  var msg = "";
+  if(zen) msg = "全角の文字が混じっています。日本語入力を「英数」にして入れ直してください。";
+  else if(jp) msg = "日本語が混じっています。";
+  else if(v !== v.trim()) msg = "前か後ろに空白が入っています。";
+  if(msg){
+    var w = document.createElement("span");
+    w.className = "warn"; w.textContent = msg;
+    box.appendChild(w);
+  }
+}
+$("#peek").onchange = redrawShown;
+$("#pw").addEventListener("input", redrawShown);
+// 自動入力は input を出さないことがあるので、少しの間だけ見張る
+setInterval(function(){ if($("#peek").checked) redrawShown(); }, 500);
+
 /* ---------- 開錠 ---------- */
 $("#form").onsubmit = async function(e){
   e.preventDefault();
@@ -276,13 +308,14 @@ $("#form").onsubmit = async function(e){
     msg.textContent = "よみこみ中…";
     var man = JSON.parse(new TextDecoder().decode(await fetchOpen("manifest.bin")));
     items = man.items || [];
-    $("#pw").value = "";
+    $("#pw").value = ""; $("#shown").textContent = "";
     $("#lock").classList.add("hide");
     $("#app").classList.remove("hide");
     buildGrid();
   }catch(err){
     keys = null;
     msg.className = ""; msg.textContent = "パスワードが違います";
+    $("#peek").checked = true; redrawShown();   // 何が入っていたか見せる
     $("#pw").select();
   }
   $("#go").disabled = false;
