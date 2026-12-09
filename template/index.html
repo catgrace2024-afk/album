@@ -95,7 +95,7 @@
 <div id="app" class="hide">
   <header><b>__TITLE__</b><span id="info"></span></header>
   <div id="grid"></div>
-  <footer>v1.2.0</footer>
+  <footer>v1.3.0</footer>
 </div>
 
 <div id="view">
@@ -306,7 +306,9 @@ $("#form").onsubmit = async function(e){
                       new TextEncoder().encode(VERIFY_MSG)));
     if(check !== meta.verify) throw new Error("ちがう");
     msg.textContent = "よみこみ中…";
-    var man = JSON.parse(new TextDecoder().decode(await fetchOpen("manifest.bin")));
+    // 一覧も、中身が変わったときだけ取り直す（更新日時を URL に混ぜる）
+    var man = JSON.parse(new TextDecoder().decode(
+                await fetchOpen("manifest.bin?b=" + encodeURIComponent(meta.built || ""))));
     items = man.items || [];
     $("#pw").value = ""; $("#shown").textContent = "";
     $("#lock").classList.add("hide");
@@ -328,7 +330,10 @@ $("#form").onsubmit = async function(e){
     $("#go").disabled = true; return;
   }
   try{
-    meta = await (await fetch("meta.json", {cache:"no-cache"})).json();
+    // 毎回ちがう URL にして取りにいく。
+    // cache:"no-cache" だけでは Safari が古いものを返し続けることがあり、
+    // 鍵の照合に古い塩が使われて「パスワードが違います」になっていた。
+    meta = await (await fetch("meta.json?t=" + Date.now(), {cache:"reload"})).json();
   }catch(e){
     msg.className = ""; msg.textContent = "まだ写真が置かれていません";
     $("#go").disabled = true; return;
