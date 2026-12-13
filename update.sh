@@ -1,10 +1,26 @@
 #!/bin/zsh
-# すべてのアルバムを作り直してアップロードする
+# アルバムを作り直してアップロードする
+#   ./update.sh            … 全部
+#   ./update.sh album2     … そのアルバムだけ
 cd "$(dirname "$0")"
-NAMES=$(python3 -c "
+ALL=$(python3 -c "
 import json
 print(' '.join(a['name'] for a in json.load(open('albums.json'))))
 ")
+ONE=0
+if [ -n "$1" ]; then
+  if [[ " $ALL " != *" $1 "* ]]; then
+    echo ""
+    echo " そんなアルバムはありません: $1"
+    echo " 使えるのは: $ALL"
+    echo ""
+    exit 1
+  fi
+  NAMES="$1"
+  ONE=1
+else
+  NAMES="$ALL"
+fi
 FAIL=0
 for A in ${=NAMES}; do
   INFO=$(python3 -c "
@@ -44,7 +60,11 @@ done
 echo ""
 echo "--------------------------------------------"
 if [ $FAIL -eq 0 ]; then
-  echo " ぜんぶ終わりました。1〜2分あとに開いてみてください。"
+  if [ $ONE -eq 1 ]; then
+    echo " 終わりました。1〜2分あとに開いてみてください。"
+  else
+    echo " ぜんぶ終わりました。1〜2分あとに開いてみてください。"
+  fi
 else
   echo " うまくいかなかったものがあります。Claude に伝えてください。"
 fi
