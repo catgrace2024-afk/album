@@ -95,7 +95,7 @@
 <div id="app" class="hide">
   <header><b>__TITLE__</b><span id="info"></span></header>
   <div id="grid"></div>
-  <footer>v1.3.0</footer>
+  <footer>v1.4.0</footer>
 </div>
 
 <div id="view">
@@ -232,11 +232,14 @@ $("#save").onclick = async function(e){
   var btn = $("#save"), txt = $("#savetxt");
   btn.classList.add("busy"); txt.textContent = "じゅんび中…";
   try{
-    var buf = await fetchOpen("d/" + (it.o || it.f));     // 元サイズを取りにいく
-    var url = URL.createObjectURL(new Blob([buf], {type:"image/jpeg"}));
+    var buf = await fetchOpen("d/" + (it.o || it.f));     // 元のファイルを取りにいく
+    var ext = (it.e || "jpg").toLowerCase();
+    var MIME = {jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", gif:"image/gif",
+                webp:"image/webp", tif:"image/tiff", tiff:"image/tiff", bmp:"image/bmp"};
+    var url = URL.createObjectURL(new Blob([buf], {type: MIME[ext] || "image/jpeg"}));
     var a = document.createElement("a");
     a.href = url;
-    a.download = (it.n || "photo").replace(/[\\/:*?"<>|]/g, "_") + ".jpg";
+    a.download = (it.n || "photo").replace(/[\\/:*?"<>|]/g, "_") + "." + ext;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
     txt.textContent = "保存しました";

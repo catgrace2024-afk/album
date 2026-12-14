@@ -50,7 +50,12 @@ PWFILE = os.environ.get("PV_PW") or os.path.join(ALBUM["repo"], ".password")
 ITERS = 300000
 THUMB_PX, THUMB_Q = 480, 62      # 一覧のタイル
 FULL_PX, FULL_Q = 1800, 74       # 画面で見るとき（軽さ優先）
-WALL_PX, WALL_Q = 4096, 88       # 保存するとき（壁紙用・ほぼ元のまま）
+# 保存するときは元のファイルをそのまま置く。大きさも画質も一切変えない。
+# 以前は 4096px・JPEG画質88 に作り直していたが、PNG が JPEG に変わるぶん
+# 中身が 1/4 ほどに落ちていた（依頼者から指摘・2026-12-14）。
+# ただし HEIC だけは Windows でそのまま開けないことがあるので、
+# 大きさは変えずに形式だけ JPEG にする。
+KEEP_AS_IS_EXCEPT = (".heic", ".heif")
 EXTS = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff", ".gif", ".bmp")
 VERIFY_MSG = b"photo-vault-verify"
 
@@ -198,17 +203,21 @@ def main():
             try:
                 tj = os.path.join(tmp, "t.jpg")
                 fj = os.path.join(tmp, "f.jpg")
-                oj = os.path.join(tmp, "o.jpg")
                 make_jpeg(path, tj, THUMB_PX, THUMB_Q)
                 fw, fh = make_jpeg(path, fj, FULL_PX, FULL_Q)
-                ow, oh = make_jpeg(path, oj, WALL_PX, WALL_Q)
+                ow, oh = sips_size(path)             # 元の大きさをそのまま伝える
+                ext = os.path.splitext(path)[1].lower().lstrip(".")
+                if ("." + ext) in KEEP_AS_IS_EXCEPT:
+                    oj = os.path.join(tmp, "o.jpg")
+                    make_jpeg(path, oj, 10 ** 9, 95)  # 大きさは変えず形式だけ
+                    save_src, ext = oj, "jpg"
+                else:
+                    save_src = path                   # 手を加えずそのまま置く
             except Exception as e:
                 print("    → 読めなかったので飛ばします (%s)" % e)
                 continue
 
-            # 元が小さくて保存用と表示用が同じ大きさなら、2つ持つ意味がない
-            same = (ow, oh) == (fw, fh)
-            pairs = [("t", tj), ("f", fj)] if same else [("t", tj), ("f", fj), ("o", oj)]
+            pairs = [("t", tj), ("f", fj), ("o", save_src)]
 
             entry = {}
             for key, jp in pairs:
@@ -220,12 +229,11 @@ def main():
                     g.write(sealed)
                 entry[key] = nm
                 total += len(sealed)
-            if same:
-                entry["o"] = entry["f"]
             mt = datetime.datetime.fromtimestamp(os.path.getmtime(path))
             entry["n"] = name
             entry["d"] = mt.strftime("%Y/%m/%d")
-            entry["w"], entry["h"] = ow, oh      # 保存したときの大きさを画面に出す
+            entry["e"] = ext                     # 保存するときの拡張子
+            entry["w"], entry["h"] = ow, oh      # 元の大きさを画面に出す
             items.append(entry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
